@@ -209,7 +209,9 @@ func (s *Server) progress(ctx context.Context, id string) (json.RawMessage, stri
 	}
 	v, err := s.Temporal.QueryWorkflow(ctx, id, "", workflows.ProgressQuery)
 	if err != nil {
-		return run.Progress, run.Status, nil // worker busy or restarting: serve last known
+		// Worker busy or restarting: serve the last known state, which is nothing while the
+		// run has not stored any yet.
+		return knownProgress(run.Progress), run.Status, nil
 	}
 	var p pb.RadarProgress
 	if err := v.Get(&p); err != nil {
@@ -227,6 +229,20 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"workflow_id": id, "status": status, "progress": prog})
+}
+
+// knownProgress is nil for the empty placeholder a run row starts with.
+func knownProgress(p json.RawMessage) json.RawMessage {
+	if string(p) == "{}" {
+		return nil
+	}
+	return p
+}
+
+// worthSending drops an update that would wipe what the client already shows: a live run
+// whose progress could not be read this tick.
+func worthSending(status string, prog json.RawMessage, sentBefore bool) bool {
+	return status != "running" || prog != nil || !sentBefore
 }
 
 // runEvents streams progress as Server-Sent Events until the run ends.
@@ -255,7 +271,7 @@ func (s *Server) runEvents(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 			return
 		}
-		if msg := fmt.Sprintf(`{"status":%q,"progress":%s}`, status, orNull(prog)); msg != last {
+		if msg := fmt.Sprintf(`{"status":%q,"progress":%s}`, status, orNull(prog)); msg != last && worthSending(status, prog, last != "") {
 			fmt.Fprintf(w, "data: %s\n\n", msg)
 			flusher.Flush()
 			last = msg
