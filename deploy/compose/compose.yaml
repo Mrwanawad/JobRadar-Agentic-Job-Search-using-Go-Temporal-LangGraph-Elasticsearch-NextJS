@@ -20,9 +20,12 @@ services:
     ports: ["127.0.0.1:5432:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U jobradar"]
+      # Over TCP: the temporary server that initdb runs answers on the socket only. The start
+      # period covers a first boot on a slow disk, which can take minutes.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U jobradar"]
       interval: 5s
       retries: 20
+      start_period: 5m
 
   # Temporal dev server: frontend gRPC :7233, Web UI :8233, state persisted in a SQLite file.
   # Kubernetes uses the official Helm chart with Postgres persistence instead.
@@ -46,6 +49,7 @@ services:
       test: ["CMD-SHELL", "curl -fs localhost:9200/_cluster/health || exit 1"]
       interval: 10s
       retries: 30
+      start_period: 5m
 
   # Every service sends OTLP here; the collector fans out to Grafana LGTM (traces, metrics,
   # logs) and, when LANGFUSE_* is set, LLM spans to Langfuse.
