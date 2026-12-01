@@ -105,3 +105,13 @@ def test_choice_asks_again_until_valid(monkeypatch):
     replies = iter(["chef", "  Senior "])
     monkeypatch.setattr(cli.typer, "prompt", lambda *a, **k: next(replies))
     assert cli._choice("seniority", ["mid", "senior"], "mid") == "senior"
+
+
+def test_outbox_lists_manually_logged_applications(tmp_path, monkeypatch):
+    db = DB(tmp_path / "jobradar.db")
+    monkeypatch.setattr(cli, "DB", lambda: db)
+    runner = CliRunner()
+    assert runner.invoke(cli.app, ["log", "Acme", "ML Engineer", "--ref", "x"]).exit_code == 0
+    res = runner.invoke(cli.app, ["outbox"])
+    assert res.exit_code == 0, res.output
+    assert "Acme - ML Engineer" in res.output

@@ -119,6 +119,6 @@ uv run jobradar process "Acme" "ML Engineer" --stage "HR call booked" --found-by
 | Problem | Fix |
 |---|---|
 | `doctor`: CV has almost no text | Export the CV again as a PDF from Word/Google Docs |
-| `stopped early, LLM quota exhausted` | Free daily quota used up; it resumes tomorrow. Add a second provider key in `.env` |
+| `stopped early, no LLM provider could answer` | `quota` or `429`: the free daily quota is used up, it resumes tomorrow, or add a second provider key in `.env`. `auth`: the key is wrong (`jobradar doctor --ping`) |
 | Shortlist is empty | Too strict: widen `roles.include`, `locations` in `profile.yaml`, then `jobradar refilter` |
 | Shortlist is full of wrong roles | Add words to `roles.exclude`, then `jobradar refilter` |

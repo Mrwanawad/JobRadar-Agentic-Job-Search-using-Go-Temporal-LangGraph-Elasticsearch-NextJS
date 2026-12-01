@@ -244,7 +244,7 @@ def score(limit: int = typer.Option(None, help="Max LLM calls (default from prof
     for e in s.errors:
         typer.echo(f"  ERR {e}")
     if s.stopped:
-        typer.echo(f"stopped early, LLM quota exhausted: {s.stopped}")
+        typer.echo(f"stopped early, no LLM provider could answer: {s.stopped}")
 
 
 @app.command()
@@ -265,7 +265,7 @@ def draft(limit: int = typer.Option(None, help="Max drafts (default from profile
     for e in s.errors:
         typer.echo(f"  ERR {e}")
     if s.stopped:
-        typer.echo(f"stopped early, LLM quota exhausted: {s.stopped}")
+        typer.echo(f"stopped early, no LLM provider could answer: {s.stopped}")
 
 
 @app.command()
@@ -277,8 +277,10 @@ def outbox(
     """List drafted applications. `manual` ones are yours to paste into the apply form."""
     rows = DB().outbox(status, channel)
     for r in rows:
+        # applications recorded with `jobradar log` were never scored
+        score = "   -" if r["llm_score"] is None else f"{r['llm_score']:4.1f}"
         typer.echo(
-            f"#{r['id']:<4} {r['status']:<8} {r['channel']:<8} {r['llm_score']:4.1f}  "
+            f"#{r['id']:<4} {r['status']:<8} {r['channel']:<8} {score}  "
             f"{r['company']} - {r['title']}\n      to: {r['recipient']}"
         )
         if full:

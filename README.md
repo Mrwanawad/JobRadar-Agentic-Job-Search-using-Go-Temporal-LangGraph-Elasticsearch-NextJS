@@ -113,7 +113,7 @@ sequenceDiagram
     V->>W: sign in, form + CV text
     W->>G: POST /v1/profiles (demo), POST /v1/runs
     G->>R: start (id = radar-demo-…, reject duplicates)
-    R->>R: fetch 56 sources in parallel (Go)
+    R->>R: fetch every source in parallel (Go)
     R->>R: prefilter → index → hybrid match (Python)
     R->>R: LLM score top matches, 3 at a time
     R->>R: draft best fits (writer ↔ critic)
