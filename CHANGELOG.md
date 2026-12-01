@@ -4,7 +4,18 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-01
+
 ### Added
+- Security gates in push CI (`tests/test_security_evals.py`): attack success and payload
+  reach of the worst-case model may not rise above the measured result, with and without
+  quarantined extraction. Weekly live security eval in `.github/workflows/evals.yml`.
+- Guard telemetry in the agent worker: layer, verdict and rule names on activity spans and a
+  `jobradar.guard.events` counter over OTLP; no posting or CV text.
+- Dashboard panel and counters for quarantined, held and blocked items.
+- `DEMO_DAILY_CAP` (default 5): new demo runs per rolling 24 hours across all visitors.
+- Demo page notice that CV text goes to the operator's AI providers; "backend offline"
+  message instead of a failed request.
 - `docs/THREAT_MODEL.md`: the agent's assets, trust boundaries, attacks A1-A10 and their
   OWASP LLM 2025 / OWASP Agentic 2026 / MITRE ATLAS mapping.
 - Layer 3 security eval (`evals/security.py`): 510 prompt-injection cases planted in the 52
@@ -63,8 +74,17 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 - WhatsApp drafts (and email drafts to a flagged address) are no longer sendable until you
   approve each one with `jobradar approve <id>`.
+- **Platform, breaking:** published ports bind to `127.0.0.1`, `GATEWAY_TOKEN` has no default
+  (set it in `.env` and start compose with `--env-file .env`).
+- `fetch`, `score`, `draft`, `run`, `top` and `sendable` need your own `profile.yaml`; they no
+  longer fall back to the example candidate.
 
 ### Fixed
+- `jobradar init` crashed on a default install (`click` came only with the platform extra);
+  five test modules failed to load there. CI now runs the default install too.
+- `jobradar outbox` crashed after `jobradar log`; a wrong LLM key was reported as an
+  exhausted quota; the Cursor board (404) was removed.
+- The gateway's run event stream echoed internal error text.
 - Dashboard: requests with a non-local `Host` header get 403 (DNS rebinding could read
   `/api/snapshot` from any website); job links render only for http(s) URLs.
 - CI: the buf action no longer tries to comment on pull requests with a read-only token.

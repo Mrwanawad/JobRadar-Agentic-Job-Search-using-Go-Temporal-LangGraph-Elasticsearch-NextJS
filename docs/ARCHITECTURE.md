@@ -45,7 +45,7 @@ flowchart TB
         D1[(D1: demo_runs)]
         W --- D1
     end
-    subgraph Host["Backend host (Docker Compose today, k3s on Oracle planned)"]
+    subgraph Host["Backend host (any machine running Docker Compose)"]
         G["gateway<br/>Go net/http"]
         T[(Temporal)]
         P[(Postgres 17)]
@@ -116,8 +116,25 @@ demo visitor's data with one `DELETE FROM profiles`.
 ## Guardrails
 
 Postings are untrusted input; `jobradar/guard/` sits between them and anything that decides
-or acts: sanitisation at ingest and at every prompt, recipient and output policy on drafts,
-and a PreToolUse hook on the Claude in Chrome applier. See
+or acts:
+
+```mermaid
+flowchart LR
+    J[Posting] --> S["sanitise<br/>(ingest + every prompt)"]
+    S --> D{"detector"}
+    D -- flagged --> Q[(quarantined)]
+    D -- clean --> X["quarantined extractor<br/>(opt-in)"]
+    X --> M["screening and writing models"]
+    D -- clean --> M
+    M --> O{"output policy"}
+    O --> R{"recipient policy"}
+    R -- company domain --> OUT[draft]
+    R -- anything else --> H[held for a person]
+    C[Careers page] --> A["applier"] --> K{"PreToolUse hook"} --> B[Chrome]
+```
+
+In platform mode the worker records each decision on its activity span (`guard.layer`,
+`guard.verdict`, `guard.rule_hits`) and counts quarantines, holds and rejections. See
 [THREAT_MODEL.md](THREAT_MODEL.md) and the measured results in [EVALS.md](EVALS.md)
 (Layer 3).
 

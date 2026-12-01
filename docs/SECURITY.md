@@ -125,6 +125,15 @@ CLI and by a PreToolUse hook outside the model; the skills state the rest:
 - **Local data.** Profile, CV, database and logs stay on the user's machine (gitignored, or
   under `JOBRADAR_HOME`). CV text goes only to the LLM provider the user configured.
 
+## Evidence
+
+- Push CI gates the prompt-injection eval ([EVALS.md](EVALS.md), "Gates and telemetry").
+- Platform mode traces guard decisions (layer, verdict, rule names; never posting or CV text).
+- Lite mode: `jobradar guard quarantined`, `jobradar guard audit` and the dashboard's guard
+  panel.
+- Not yet shown: a live red-team run of the browser applier, and screening accuracy with
+  extraction on a live model.
+
 ## Secrets
 
 - Worker: `wrangler secret put` (`SESSION_SECRET`, `GATEWAY_TOKEN`, OAuth secrets,

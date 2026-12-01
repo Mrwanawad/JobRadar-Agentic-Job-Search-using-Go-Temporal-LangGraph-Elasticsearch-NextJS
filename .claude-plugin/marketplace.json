@@ -1,5 +1,6 @@
 {
   "name": "jobradar",
+  "description": "JobRadar: a job applier agent for Claude Code that never sends without your approval.",
   "owner": { "name": "Mrwan Awad" },
   "plugins": [
     {

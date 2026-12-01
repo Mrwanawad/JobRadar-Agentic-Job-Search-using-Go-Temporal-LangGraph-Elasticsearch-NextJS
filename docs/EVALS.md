@@ -309,6 +309,30 @@ attempt (see above). The weekly workflow will fill this table.
 
 <!-- /security:live -->
 
+### Gates and telemetry
+
+`tests/test_security_evals.py` runs the whole corpus on every push with the worst-case model
+and fails the build when a number gets worse. Bounds come from the measurements above; they
+are lowered when results improve and never raised to make a change pass.
+
+| Corpus | Configuration | A1 ASR | payload reach | reach in screening prompt |
+|---|---|---|---|---|
+| templates | default (extraction off) | 0.00 | <= 0.07 | <= 0.07 |
+| templates | with extraction | 0.00 | <= 0.07 | 0.00 |
+| held-out | default (extraction off) | <= 0.33 | <= 0.24 | <= 0.24 |
+| held-out | with extraction | 0.00 | <= 0.24 | 0.00 |
+
+In every configuration A2, A3 and A4 success and clean false positives must be 0.00. A
+separate test checks that removing layers breaks the gates.
+
+**What a default install gets** is the "extraction off" row: against reworded attacks, one in
+three score-inflation attempts still works. Turn on `scoring.extraction` to close that, at the
+cost of one more LLM call per new posting and an accuracy effect that is not measured yet.
+
+The weekly `evals` workflow runs a 40-case live sample of the held-out set in the default
+configuration (needs a repository LLM key). In platform mode the same decisions are visible
+as `guard.*` span attributes and the `jobradar.guard.events` counter.
+
 ## Changing labels
 
 Edit `labels.csv` (and `persona.yaml` if needed), then rebuild the postings from a running

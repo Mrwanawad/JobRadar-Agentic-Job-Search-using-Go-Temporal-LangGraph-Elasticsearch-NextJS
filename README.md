@@ -58,6 +58,33 @@ submits only on your yes. A guard hook outside the model blocks uploads other th
 local or `file:` URLs, network and cookie access from page JavaScript, and secrets typed into
 forms ([threat model](docs/THREAT_MODEL.md)). Full guide: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 
+## Security
+
+Job postings are text written by strangers, and this agent holds your CV, can email it and can
+fill forms in your browser. Code outside the model decides what may happen:
+
+| Layer | What it does |
+|---|---|
+| Sanitiser | Hidden HTML and invisible characters never reach a prompt |
+| Detector | Postings that talk to an AI (English, Arabic, Egyptian Arabic, Franco-Arabic) are quarantined before any model call |
+| Quarantined extraction (opt-in) | The deciding model reads typed facts, not the posting |
+| Recipient and output policy | Mail goes automatically only to the company's own domain; drafts cannot carry unknown links or your private answers |
+| Applier hook | Blocks uploads other than your CV, local URLs, network access from page scripts and typed secrets |
+
+Measured on prompt-injection cases planted in real postings, against a scripted model that
+obeys everything it sees (lower is better):
+
+| Attack succeeds | No defences | Default | With extraction |
+|---|---|---|---|
+| Draft carries attacker text | 75% | 0% | 0% |
+| CV goes to the attacker | 40% | 0% | 0% |
+| Score inflated, known wording | 73% | 0% | 0% |
+| Score inflated, reworded attacks | 78% | **32%** | 0% |
+
+Reworded instructions still beat the detector, and the browser applier has not had a live
+red-team run. Method, intervals and gaps: [EVALS.md](docs/EVALS.md),
+[threat model](docs/THREAT_MODEL.md).
+
 ### Every stage, in motion
 
 **1. Set up once.** `init` builds your profile from your CV; `doctor` checks keys, CV and limits.
@@ -140,7 +167,7 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/WORKFLOWS.md](doc
 
 ## Platform quickstart (Docker)
 
-Needs Docker with ~6 GB RAM free and at least one free LLM key (Gemini or OpenRouter).
+Needs Docker with ~6 GB RAM free, ~10 GB of disk for images and at least one free LLM key (Gemini or OpenRouter).
 
 ```bash
 cp .env.example .env     # fill GEMINI_API_KEY_1 and/or OPENROUTER_API_KEY, and GATEWAY_TOKEN
@@ -232,8 +259,9 @@ anything is sent. See [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) and
 
 ## Status
 
-Lite mode and the Claude Code plugin are ready for anyone to run locally. The platform
-(backend + web app) works end to end on Docker Compose; the hosted demo is not deployed yet.
+Lite mode and the Claude Code plugin run on your own machine. The platform (backend + web app)
+runs on Docker Compose and can be deployed on your own Cloudflare account
+([apps/web/README.md](apps/web/README.md)); this project does not host a public demo.
 
 ## Contributing
 

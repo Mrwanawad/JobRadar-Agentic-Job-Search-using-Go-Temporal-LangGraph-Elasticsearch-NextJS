@@ -1,4 +1,4 @@
-# cloudflared on the Oracle VM: exposes only the gateway, never Temporal/Postgres/ES.
+# cloudflared on the backend host: exposes only the gateway, never Temporal/Postgres/ES.
 # Setup:
 #   cloudflared tunnel login
 #   cloudflared tunnel create jobradar
