@@ -1,5 +1,6 @@
 from datetime import date
 
+import pytest
 import yaml
 from typer.testing import CliRunner
 
@@ -87,3 +88,20 @@ def test_init_wizard(tmp_path, monkeypatch):
     assert (tmp_path / "cv" / "cv.pdf").exists() and p.candidate.cv == "cv/cv.pdf"
     assert p.skills == ["sql"] and p.candidate.name == "Sara Ali"
     assert CliRunner().invoke(cli.app, ["init", "--cv", str(cv)]).exit_code == 1  # no overwrite
+
+
+@pytest.mark.parametrize(
+    "command", ["fetch", "refilter", "score", "run", "draft", "sendable", "top"]
+)
+def test_commands_need_the_users_own_profile(tmp_path, monkeypatch, command):
+    """A fresh clone must not fetch, spend quota or draft as the example candidate."""
+    monkeypatch.setattr(cli, "ROOT", tmp_path)
+    monkeypatch.setattr(cli, "DB", lambda: pytest.fail("touched the database"))
+    res = CliRunner().invoke(cli.app, [command])
+    assert res.exit_code == 1 and "jobradar init" in res.output
+
+
+def test_choice_asks_again_until_valid(monkeypatch):
+    replies = iter(["chef", "  Senior "])
+    monkeypatch.setattr(cli.typer, "prompt", lambda *a, **k: next(replies))
+    assert cli._choice("seniority", ["mid", "senior"], "mid") == "senior"

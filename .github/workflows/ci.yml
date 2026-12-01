@@ -30,6 +30,16 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run pytest -q
 
+  # The default install a new user or contributor gets (no platform extras): the platform
+  # tests skip themselves and everything else must pass.
+  python-lite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - run: uv run pytest -q
+
   go:
     runs-on: ubuntu-latest
     defaults:
