@@ -12,10 +12,11 @@ import contextlib
 import contextvars
 import re
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from opentelemetry import metrics, trace
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
@@ -31,6 +32,25 @@ from jobradar.prefilter import Prefilter
 from jobradar.v1 import radar_pb2 as pb
 
 QUOTA_EXHAUSTED = "QuotaExhausted"  # workflows.QuotaExhausted on the Go side
+
+_guard_events = metrics.get_meter("jobradar.guard").create_counter(
+    "jobradar.guard.events", description="Postings quarantined and drafts held or rejected"
+)
+
+
+def _trace_guard(layer: str, verdict: str, points: int = 0, hits: Sequence[str] = ()) -> None:
+    """A guard decision on the current activity span; anything but `clean` is also counted.
+    Layer, verdict and rule names only: never posting, payload or CV text."""
+    trace.get_current_span().set_attributes(
+        {
+            "guard.layer": layer,
+            "guard.verdict": verdict,
+            "guard.detector_score": points,
+            "guard.rule_hits": list(hits),
+        }
+    )
+    if verdict != "clean":
+        _guard_events.add(1, {"guard.layer": layer, "guard.verdict": verdict})
 
 
 class SerializedLLM:
@@ -137,6 +157,7 @@ class Agent:
         sp = self.store.profile(inp.profile_id)
         job = self.store.job(inp.job_uid)
         verdict = check_posting(job)
+        _trace_guard("detect", verdict.label, verdict.points, verdict.hits)
         if verdict.flagged:  # injected or hidden instructions: no model sees it, never drafted
             data = {"quarantined": verdict.label, "guard": verdict.hits, "reasons": [],
                     "red_flags": [verdict.reason()]}  # fmt: skip
@@ -149,6 +170,7 @@ class Agent:
                 self.store.save_facts(inp.job_uid, facts.model_dump())
                 fv = extract.check(facts)
                 if fv.flagged:
+                    _trace_guard("extract", fv.label, fv.points, fv.hits)
                     data = {"quarantined": fv.label, "guard": fv.hits, "reasons": [],
                             "red_flags": ["facts " + fv.reason()]}  # fmt: skip
                     self.store.save_score(inp.profile_id, inp.job_uid, 0.0, data, "guard")
@@ -165,12 +187,16 @@ class Agent:
         channel, recipient, status = r.channel, r.recipient, r.status
         if sp.kind == "demo":
             channel, recipient, status = "manual", job["apply_url"] or job["url"], "draft"
+        if status == "review":
+            _trace_guard("recipients", status)
         with _heartbeating(), _content_policy(sp.kind):
             try:
                 subject, body, critique, revisions = graphs.write(
                     self.llm, sp.profile, sp.cv_text, job, channel, extract.cached(job)
                 )
             except ValueError as e:  # fabricated every time: not worth retrying
+                if isinstance(e, graphs.Rejected) and e.broke_policy:
+                    _trace_guard("output", "rejected")
                 raise ApplicationError(str(e), type="DraftRejected", non_retryable=True) from e
         # A held draft is stored as `review`; the gateway only approves `draft` rows, so
         # nothing reached over the API or MCP can approve it.

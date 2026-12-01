@@ -111,6 +111,11 @@ a { color: var(--accent); font-weight: 600; text-decoration: underline; text-und
   </div>
 
   <div class="card section">
+    <h2>Guard: quarantined, held and blocked</h2>
+    <div class="tablewrap"><table id="guard"></table></div>
+  </div>
+
+  <div class="card section">
     <h2>Shortlist (scored jobs)</h2>
     <div class="tablewrap"><table id="shortlist"></table></div>
   </div>
@@ -166,6 +171,7 @@ function render(d) {
     ["Jobs tracked", d.total], ["Passed filters", scored + (s.candidate || 0)],
     ["LLM-scored", scored], [`Score ≥ ${c.min_score}`, shortlisted],
     ["Applications sent", oc.sent || 0], ["Skipped", oc.skipped || 0],
+    ["Quarantined", s.quarantined || 0], ["Held for you", oc.review || 0],
   ].map(([l, v]) => `<div class="card kpi"><div class="v">${fmt(v)}</div><div class="l">${l}</div></div>`).join("");
 
   bars(document.getElementById("funnel"), [
@@ -227,6 +233,23 @@ function render(d) {
       <td class="small muted">${esc(r.drafted || "—")}</td>
       <td class="small muted">${esc(r.send || "—")}</td></tr>`),
     "No daily runs logged yet.");
+
+  const g = d.guard;
+  rows(document.getElementById("guard"),
+    ["What", "Company / role or tool", "Layer", "Why", "When"],
+    [
+      ...g.quarantined.map(r => `<tr><td><span class="tag closed">quarantined</span></td>
+        <td>${link(r.url, r.company)}<div class="muted small">${esc(r.title)}</div></td>
+        <td class="small">${(r.reason || "").startsWith("facts ") ? "extraction" : "detector"}</td><td class="small">${esc(r.reason)}</td>
+        <td class="small">${when(r.first_seen)}</td></tr>`),
+      ...g.held.map(r => `<tr><td><span class="tag">held #${r.id}</span></td>
+        <td>${link(r.url, r.company)}<div class="muted small">${esc(r.channel)} to ${esc(r.recipient)}</div></td>
+        <td class="small">recipients</td><td class="small">${esc(r.reason)}</td><td class="small">—</td></tr>`),
+      ...g.applier.map(r => `<tr><td><span class="tag ${r.decision === "deny" ? "closed" : ""}">${esc(r.decision)}</span></td>
+        <td class="small">${esc(r.tool)}</td><td class="small">applier hook</td>
+        <td class="small">${esc(r.reason)}</td><td class="small">${when(r.ts)}</td></tr>`),
+    ],
+    "Nothing quarantined, held or blocked. Approve held items with: jobradar approve ID");
 
   rows(document.getElementById("sources"),
     ["Source", "Jobs", "Scored"],

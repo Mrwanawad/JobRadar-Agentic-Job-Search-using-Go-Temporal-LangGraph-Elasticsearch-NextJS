@@ -118,6 +118,24 @@ def _log_runs(limit: int = 14) -> list[dict[str, Any]]:
     return runs
 
 
+def _guard_audit(limit: int = 30) -> list[dict[str, Any]]:
+    """Recent applier hook decisions that blocked or asked (data/guard_audit.jsonl)."""
+    path = ROOT / "data" / "guard_audit.jsonl"
+    if not path.exists():
+        return []
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines()[-2000:]:
+        try:
+            r = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if r.get("decision") in ("deny", "ask"):
+            out.append({"ts": r.get("ts"), "decision": r["decision"],
+                        "tool": str(r.get("tool", "")).rsplit("__", 1)[-1],
+                        "reason": "; ".join(r.get("reasons", []))})  # fmt: skip
+    return out[-limit:][::-1]
+
+
 def snapshot(db_path: Path = DEFAULT_PATH) -> dict[str, Any]:
     profile = load_profile()
     o = profile.outreach
@@ -157,6 +175,10 @@ def snapshot(db_path: Path = DEFAULT_PATH) -> dict[str, Any]:
             guess = found_on_of(r["source"] or "", r["ref"], r["url"]) if r["outbox_id"] else None
             r["found_on"] = r["found_on"] or r.pop("outbox_found_on") or guess
         sent = [r for r in outbox if r["status"] == "sent"]
+        # Read-only: a database no CLI command has opened since the guard columns were added
+        # still renders (the next `jobradar` command adds them).
+        outbox_cols = {r[1] for r in conn.execute("PRAGMA table_info(outbox)")}
+        reason = "o.guard" if "guard" in outbox_cols else "''"
         for r in shortlist:
             res = json.loads(r.pop("llm_json") or "{}")
             r["fit"] = res.get("location_fit")
@@ -197,6 +219,20 @@ def snapshot(db_path: Path = DEFAULT_PATH) -> dict[str, Any]:
                 "dry_run": o.dry_run(),
             },
             "runs": _log_runs(),
+            "guard": {
+                "quarantined": _rows(
+                    conn,
+                    "SELECT company, title, url, filter_reason AS reason, first_seen FROM jobs "
+                    "WHERE status='quarantined' ORDER BY first_seen DESC LIMIT 50",
+                ),
+                "held": _rows(
+                    conn,
+                    f"SELECT o.id, o.channel, o.recipient, {reason} AS reason, j.company, "
+                    "j.title, j.url FROM outbox o JOIN jobs j ON j.uid = o.uid "
+                    "WHERE o.status='review' ORDER BY o.id DESC LIMIT 50",
+                ),
+                "applier": _guard_audit(),
+            },
         }
     finally:
         conn.close()

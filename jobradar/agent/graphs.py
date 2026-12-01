@@ -305,6 +305,14 @@ def writer_graph(
     return g.compile()
 
 
+class Rejected(ValueError):
+    """No draft was acceptable. `broke_policy`: the output policy objected to the last one."""
+
+    def __init__(self, message: str, broke_policy: bool) -> None:
+        super().__init__(message)
+        self.broke_policy = broke_policy
+
+
 def write(
     llm: LLM,
     profile: Profile,
@@ -319,8 +327,9 @@ def write(
             {"messages": draft_messages(profile, cv, job, channel, facts)}
         )
     if out.get("best_score", -1.0) < 0:
-        raise ValueError(
-            "every draft contained claims the CV does not support or broke the output rules"
+        raise Rejected(
+            "every draft contained claims the CV does not support or broke the output rules",
+            broke_policy=bool(out["critique"].get("policy")),
         )
     subject, body = finish_draft(profile, job, channel, out["best"])
     return subject, body, out["critique"], out.get("revisions", 0)

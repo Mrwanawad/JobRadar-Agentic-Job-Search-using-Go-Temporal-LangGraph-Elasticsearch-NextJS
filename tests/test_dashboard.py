@@ -56,3 +56,38 @@ def test_link_only_renders_http_urls():
     from jobradar.dashboard import PAGE
 
     assert r'/^https?:\/\//i.test(url ?? "")' in PAGE.read_text(encoding="utf-8")
+
+
+def test_snapshot_guard_section(tmp_path, monkeypatch):
+    import json as _json
+
+    from jobradar.dashboard import snapshot
+    from jobradar.db import DB
+    from jobradar.models import Job
+
+    path = tmp_path / "jobradar.db"
+    db = DB(path)
+    bad = Job(source="t", external_id="1", company="Evil", title="AI", url="https://x/1")
+    ok = Job(source="t", external_id="2", company="Acme", title="AI", url="https://x/2")
+    db.upsert_jobs([bad, ok])
+    db.quarantine(bad.uid, "malicious: ignore_previous")
+    db.set_score(ok.uid, 8.0, {"location_fit": "eligible"}, "t:m")
+    db.add_draft(ok.uid, "whatsapp", "2010", "", "b", "review", ["WhatsApp sends the CV PDF"])
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "guard_audit.jsonl").write_text(
+        _json.dumps(
+            {
+                "ts": "t",
+                "decision": "deny",
+                "tool": "mcp__x__file_upload",
+                "reasons": ["only your CV"],
+            }
+        )
+        + "\n"  # fmt: skip
+    )
+    monkeypatch.setattr("jobradar.dashboard.ROOT", tmp_path)
+    g = snapshot(path)["guard"]
+    assert g["quarantined"][0]["reason"] == "malicious: ignore_previous"
+    assert g["held"][0]["reason"] == "WhatsApp sends the CV PDF"
+    assert g["applier"] == [{"ts": "t", "decision": "deny", "tool": "file_upload",
+                             "reason": "only your CV"}]  # fmt: skip

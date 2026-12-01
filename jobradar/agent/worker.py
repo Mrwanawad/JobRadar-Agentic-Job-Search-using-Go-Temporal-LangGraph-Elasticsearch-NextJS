@@ -20,21 +20,27 @@ log = logging.getLogger(__name__)
 
 
 def setup_telemetry(service: str = "agent-worker") -> None:
-    """OTLP traces when OTEL_EXPORTER_OTLP_ENDPOINT is set; httpx (LLM + board calls) and
-    Elasticsearch spans join the Temporal activity span that started them."""
+    """OTLP traces and metrics when OTEL_EXPORTER_OTLP_ENDPOINT is set; httpx (LLM + board
+    calls) and Elasticsearch spans join the Temporal activity span that started them."""
     if not os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT"):
         return
-    from opentelemetry import trace
+    from opentelemetry import metrics, trace
+    from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import OTLPMetricExporter
     from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
     from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+    from opentelemetry.sdk.metrics import MeterProvider
+    from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
     from opentelemetry.sdk.resources import Resource
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
     os.environ.setdefault("OTEL_SERVICE_NAME", service)
-    provider = TracerProvider(resource=Resource.create())
+    resource = Resource.create()
+    provider = TracerProvider(resource=resource)
     provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(insecure=True)))
     trace.set_tracer_provider(provider)
+    reader = PeriodicExportingMetricReader(OTLPMetricExporter(insecure=True))
+    metrics.set_meter_provider(MeterProvider(resource=resource, metric_readers=[reader]))
     HTTPXClientInstrumentor().instrument()
 
 
