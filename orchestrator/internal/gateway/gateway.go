@@ -43,6 +43,8 @@ type Server struct {
 	Sources  func() ([]*pb.Source, error)
 	Token    string
 	Log      *slog.Logger
+	// DemoDailyCap bounds new demo runs per rolling 24 hours (0 = no cap).
+	DemoDailyCap int
 }
 
 func (s *Server) Handler() http.Handler {
@@ -101,13 +103,17 @@ func (s *Server) createProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	p := store.Profile{ID: req.ID, Kind: req.Kind, Owner: req.Owner, Profile: req.Profile, CVText: req.CVText}
 	if p.Kind == "demo" {
-		ok, err := s.Store.ClaimDemo(r.Context(), req.Owner)
+		claim, err := s.Store.ClaimDemo(r.Context(), req.Owner, s.DemoDailyCap)
 		if err != nil {
 			s.fail(w, err)
 			return
 		}
-		if !ok {
+		switch claim {
+		case store.DemoUsed:
 			writeErr(w, http.StatusTooManyRequests, "this account already used its demo run")
+			return
+		case store.DemoFull:
+			writeErr(w, http.StatusTooManyRequests, "the demo reached its daily limit; try again tomorrow")
 			return
 		}
 		p.ID = "demo-" + randomID() // visitors never choose ids
@@ -240,7 +246,12 @@ func (s *Server) runEvents(w http.ResponseWriter, r *http.Request) {
 	for {
 		prog, status, err := s.progress(r.Context(), id)
 		if err != nil {
-			fmt.Fprintf(w, "event: error\ndata: %q\n\n", err.Error())
+			msg := "not found"
+			if !errors.Is(err, store.ErrNotFound) {
+				s.Log.Error("run events", "workflow_id", id, "error", err)
+				msg = "internal error"
+			}
+			fmt.Fprintf(w, "event: error\ndata: %q\n\n", msg)
 			flusher.Flush()
 			return
 		}

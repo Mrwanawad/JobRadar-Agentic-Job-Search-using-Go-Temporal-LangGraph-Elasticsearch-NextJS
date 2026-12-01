@@ -143,10 +143,13 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/WORKFLOWS.md](doc
 Needs Docker with ~6 GB RAM free and at least one free LLM key (Gemini or OpenRouter).
 
 ```bash
-cp .env.example .env                      # fill GEMINI_API_KEY_1 and/or OPENROUTER_API_KEY
-docker compose -f deploy/compose/compose.yaml up -d --build
+cp .env.example .env     # fill GEMINI_API_KEY_1 and/or OPENROUTER_API_KEY, and GATEWAY_TOKEN
+docker compose --env-file .env -f deploy/compose/compose.yaml up -d --build
 curl localhost:8080/healthz               # ok
 ```
+
+All ports are bound to `127.0.0.1`. `GATEWAY_TOKEN` has no default: generate one with
+`uv run python -c "import secrets; print(secrets.token_hex(24))"`.
 
 | Service | URL |
 |---|---|
@@ -155,10 +158,10 @@ curl localhost:8080/healthz               # ok
 | Grafana (traces, metrics, logs) | http://localhost:3000 |
 | Elasticsearch | http://localhost:9200 |
 
-Start a demo run against the API directly (token is `GATEWAY_TOKEN`, default `dev-token-change-me`):
+Start a demo run against the API directly:
 
 ```bash
-H='Authorization: Bearer dev-token-change-me'
+H="Authorization: Bearer $(grep '^GATEWAY_TOKEN=' .env | cut -d= -f2)"
 curl -s -H "$H" localhost:8080/v1/profiles -d '{
   "kind": "demo", "owner": "local:me",
   "profile": {"base": "Cairo, Egypt", "target_titles": ["AI Engineer"], "skills": ["python", "llm"]},
@@ -187,7 +190,8 @@ approved, duplicate runs return 409).
 | `approve_draft(profile_id, outbox_id, approve, workflow_id, edited_body)` | Approve or reject a draft (signals the open run) |
 
 ```bash
-claude mcp add jobradar -e GATEWAY_TOKEN=dev-token-change-me --   uv run --directory /path/to/repo --extra mcp jobradar-mcp
+claude mcp add jobradar -e GATEWAY_TOKEN=<the token in .env> -- \
+  uv run --directory /path/to/repo --extra mcp jobradar-mcp
 ```
 
 Read-only tools carry `readOnlyHint`; the server instructions tell the model to get the
@@ -196,6 +200,7 @@ user's explicit yes before approving a draft.
 ## Tests
 
 ```bash
+uv sync --extra platform --extra mcp           # without these the platform tests are skipped
 uv run pytest                                  # Python: parsers, prefilter, graphs, activities, security eval
 uv run python -m evals.security                # prompt-injection attack success rates (worst-case model)
 (cd orchestrator && go test -race ./...)       # Go: parsers (parity with Python), workflow tests on the Temporal test env

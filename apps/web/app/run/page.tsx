@@ -68,9 +68,12 @@ export default function RunPage() {
     if (!workflowID) return;
     const loadResults = () =>
       fetch("/api/results", { cache: "no-store" })
-        .then((r) => r.json() as Promise<{ results?: Result[] }>)
-        .then((d) => setResults(d.results ?? []))
-        .catch(() => setError("Could not load results."));
+        .then(async (r) => {
+          const d = (await r.json()) as { results?: Result[]; error?: string };
+          if (!r.ok) throw new Error(d.error);
+          setResults(d.results ?? []);
+        })
+        .catch((e: Error) => setError(e.message || "Could not load results."));
 
     const es = new EventSource(`/api/runs/${encodeURIComponent(workflowID)}/events`);
     es.onmessage = (e) => {

@@ -1,6 +1,9 @@
-# Local platform: infra + the three JobRadar services.
-#   docker compose -f deploy/compose/compose.yaml up -d            # everything
-#   docker compose -f deploy/compose/compose.yaml up -d postgres temporal elasticsearch otel-collector lgtm
+# Local platform: infra + the three JobRadar services. GATEWAY_TOKEN comes from the repo .env.
+#   docker compose --env-file .env -f deploy/compose/compose.yaml up -d --build    # everything
+#   docker compose --env-file .env -f deploy/compose/compose.yaml up -d postgres temporal elasticsearch otel-collector lgtm
+#
+# Every published port is bound to 127.0.0.1: the database password is a local default and
+# Temporal and Elasticsearch have no authentication. Expose only the gateway, through a tunnel.
 name: jobradar
 
 x-otel-env: &otel-env
@@ -14,7 +17,7 @@ services:
       POSTGRES_USER: jobradar
       POSTGRES_PASSWORD: jobradar
       POSTGRES_DB: jobradar
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:5432:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U jobradar"]
@@ -27,7 +30,7 @@ services:
     image: temporalio/temporal:1.8.3
     command: ["server", "start-dev", "--ip", "0.0.0.0", "--db-filename", "/data/temporal.db",
               "--namespace", "jobradar"]
-    ports: ["7233:7233", "8233:8233"]
+    ports: ["127.0.0.1:7233:7233", "127.0.0.1:8233:8233"]
     volumes: [temporal:/data]
     user: "0"
 
@@ -37,7 +40,7 @@ services:
       discovery.type: single-node
       xpack.security.enabled: "false"
       ES_JAVA_OPTS: -Xms1g -Xmx1g
-    ports: ["9200:9200"]
+    ports: ["127.0.0.1:9200:9200"]
     volumes: [esdata:/usr/share/elasticsearch/data]
     healthcheck:
       test: ["CMD-SHELL", "curl -fs localhost:9200/_cluster/health || exit 1"]
@@ -53,13 +56,13 @@ services:
     environment:
       LANGFUSE_OTLP_ENDPOINT: ${LANGFUSE_OTLP_ENDPOINT:-https://cloud.langfuse.com/api/public/otel}
       LANGFUSE_AUTH: ${LANGFUSE_AUTH:-}
-    ports: ["4317:4317", "4318:4318"]
+    ports: ["127.0.0.1:4317:4317", "127.0.0.1:4318:4318"]
     depends_on: [lgtm]
 
   # Grafana + Tempo + Loki + Prometheus in one container. UI: http://localhost:3000
   lgtm:
     image: grafana/otel-lgtm:0.36.0
-    ports: ["3000:3000"]
+    ports: ["127.0.0.1:3000:3000"]
 
   orchestrator-worker:
     build: {context: ../.., dockerfile: orchestrator/Dockerfile}
@@ -83,8 +86,10 @@ services:
       DATABASE_URL: postgres://jobradar:jobradar@postgres:5432/jobradar?sslmode=disable
       TEMPORAL_ADDRESS: temporal:7233
       GATEWAY_ADDR: :8080
-      GATEWAY_TOKEN: ${GATEWAY_TOKEN:-dev-token-change-me}
-    ports: ["8080:8080"]
+      # No default: the gateway refuses to start without a token of 16+ characters.
+      GATEWAY_TOKEN: ${GATEWAY_TOKEN:-}
+      DEMO_DAILY_CAP: ${DEMO_DAILY_CAP:-5}
+    ports: ["127.0.0.1:8080:8080"]
     depends_on:
       postgres: {condition: service_healthy}
       temporal: {condition: service_started}

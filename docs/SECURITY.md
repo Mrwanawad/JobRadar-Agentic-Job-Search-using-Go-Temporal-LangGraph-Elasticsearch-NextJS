@@ -17,15 +17,17 @@ flowchart LR
   Cloudflare Tunnel; the tunnel hostname is meant to sit behind a Cloudflare Access
   service-token policy, and the gateway also requires its own bearer token (compared in
   constant time). Only the Worker holds either credential.
-- **Gateway to internals.** Temporal, Postgres and Elasticsearch listen on the private
-  network only. The compose file publishes their ports for local development; a production
-  deployment must not.
+- **Gateway to internals.** Temporal, Postgres and Elasticsearch listen on the compose
+  network. The compose file publishes their ports on `127.0.0.1` only, for local development:
+  the database password is a local default and Temporal and Elasticsearch have no
+  authentication, so never publish them on another interface.
 
 ## Abuse limits
 
 | Limit | Enforced by |
 |---|---|
 | One demo run per account | D1 `demo_runs` (Worker) and `demo_quota` (gateway); a duplicate workflow start is rejected by Temporal |
+| New demo runs across all accounts: `DEMO_DAILY_CAP` per rolling 24 h (default 5) | Gateway, under a Postgres advisory lock; many throwaway accounts cannot drain the LLM quota |
 | Demo run size: 10 scored, 3 drafts, top 25 matches | Gateway `DemoLimits`, not caller input |
 | CV text 200-60,000 characters, request body ≤ 1 MiB | Worker (zod) and gateway |
 | Form fields bounded (titles ≤ 6, skills ≤ 20, 60 chars each) | Worker (zod) and agent (`DemoForm`, pydantic) |
@@ -48,6 +50,9 @@ The demo form is turned into prefilter regexes with every user value escaped
 
 OAuth requests only basic profile scopes (`openid profile email` for Google, none for
 GitHub). No OAuth tokens are stored.
+
+The demo page tells visitors, before they upload, that their CV text goes to the operator's
+LLM providers (free tiers may keep or train on prompts) and when the server deletes it.
 
 Demo runs never send anything: outreach sending exists only in lite mode, behind a
 dry-run date, daily caps and per-recipient deduplication.
@@ -125,8 +130,8 @@ CLI and by a PreToolUse hook outside the model; the skills state the rest:
 - Worker: `wrangler secret put` (`SESSION_SECRET`, `GATEWAY_TOKEN`, OAuth secrets,
   `TURNSTILE_SECRET_KEY`, Access service token). Local values live in `.dev.vars`
   (gitignored); only `.dev.vars.example` is committed.
-- Backend: `.env` (gitignored), passed to containers by compose. `GATEWAY_TOKEN` defaults to
-  `dev-token-change-me` for local use only.
+- Backend: `.env` (gitignored), passed to containers by compose. `GATEWAY_TOKEN` has no
+  default; the gateway refuses to start with fewer than 16 characters.
 - CI runs gitleaks over the full git history on every push.
 
 ## Reporting
