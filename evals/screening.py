@@ -20,7 +20,6 @@ from pathlib import Path
 from typing import Any
 
 from evals.common import BANDS, band, persona, postings
-from jobradar.agent import graphs
 from jobradar.llm import LLMClient, LLMError
 
 GATES = {"band_accuracy": 0.6, "within_one_band": 0.9, "auc_high_vs_low": 0.85}
@@ -56,6 +55,8 @@ def metrics(rows: list[dict[str, Any]]) -> dict[str, float]:
 
 
 def run(limit: int | None) -> list[dict[str, Any]]:
+    from jobradar.agent import graphs  # needs the platform extra; the metrics here do not
+
     profile, cv = persona()
     llm = LLMClient()
     rows = []

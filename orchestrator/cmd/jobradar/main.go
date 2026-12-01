@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -93,12 +94,17 @@ func run(ctx context.Context, cmd string, args []string, log *slog.Logger) error
 		return w.Run(worker.InterruptCh())
 
 	case "gateway":
+		demoCap, err := strconv.Atoi(config.Env("DEMO_DAILY_CAP", "5"))
+		if err != nil || demoCap < 0 {
+			return errors.New("DEMO_DAILY_CAP must be 0 (no cap) or a positive number")
+		}
 		srv := &gateway.Server{
-			Store:    st,
-			Temporal: tc,
-			Sources:  func() ([]*pb.Source, error) { return config.LoadSources(cfg.CompaniesFile) },
-			Token:    os.Getenv("GATEWAY_TOKEN"),
-			Log:      log,
+			DemoDailyCap: demoCap,
+			Store:        st,
+			Temporal:     tc,
+			Sources:      func() ([]*pb.Source, error) { return config.LoadSources(cfg.CompaniesFile) },
+			Token:        os.Getenv("GATEWAY_TOKEN"),
+			Log:          log,
 		}
 		if len(srv.Token) < 16 {
 			return errors.New("GATEWAY_TOKEN must be set (16+ characters)")

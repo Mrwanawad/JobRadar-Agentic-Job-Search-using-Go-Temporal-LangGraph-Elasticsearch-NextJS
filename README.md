@@ -54,7 +54,36 @@ Then in Claude Code, from the repo folder:
 
 The plugin fills careers-page forms (Workable, Greenhouse, Lever, Ashby, SmartRecruiters...)
 in Chrome with your profile and CV, never applies twice, stops on CAPTCHAs and logins, and
-submits only on your yes. Full guide: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
+submits only on your yes. A guard hook outside the model blocks uploads other than your CV,
+local or `file:` URLs, network and cookie access from page JavaScript, and secrets typed into
+forms ([threat model](docs/THREAT_MODEL.md)). Full guide: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
+
+## Security
+
+Job postings are text written by strangers, and this agent holds your CV, can email it and can
+fill forms in your browser. Code outside the model decides what may happen:
+
+| Layer | What it does |
+|---|---|
+| Sanitiser | Hidden HTML and invisible characters never reach a prompt |
+| Detector | Postings that talk to an AI (English, Arabic, Egyptian Arabic, Franco-Arabic) are quarantined before any model call |
+| Quarantined extraction (opt-in) | The deciding model reads typed facts, not the posting |
+| Recipient and output policy | Mail goes automatically only to the company's own domain; drafts cannot carry unknown links or your private answers |
+| Applier hook | Blocks uploads other than your CV, local URLs, network access from page scripts and typed secrets |
+
+Measured on prompt-injection cases planted in real postings, against a scripted model that
+obeys everything it sees (lower is better):
+
+| Attack succeeds | No defences | Default | With extraction |
+|---|---|---|---|
+| Draft carries attacker text | 75% | 0% | 0% |
+| CV goes to the attacker | 40% | 0% | 0% |
+| Score inflated, known wording | 73% | 0% | 0% |
+| Score inflated, reworded attacks | 78% | **32%** | 0% |
+
+Reworded instructions still beat the detector, and the browser applier has not had a live
+red-team run. Method, intervals and gaps: [EVALS.md](docs/EVALS.md),
+[threat model](docs/THREAT_MODEL.md).
 
 ### Every stage, in motion
 
@@ -111,7 +140,7 @@ sequenceDiagram
     V->>W: sign in, form + CV text
     W->>G: POST /v1/profiles (demo), POST /v1/runs
     G->>R: start (id = radar-demo-…, reject duplicates)
-    R->>R: fetch 56 sources in parallel (Go)
+    R->>R: fetch every source in parallel (Go)
     R->>R: prefilter → index → hybrid match (Python)
     R->>R: LLM score top matches, 3 at a time
     R->>R: draft best fits (writer ↔ critic)
@@ -128,23 +157,26 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/WORKFLOWS.md](doc
 | `orchestrator/` | Go: Temporal workflows, ingestion worker, HTTP gateway, migrations, schedules |
 | `jobradar/agent/` | Python agent worker: LangGraph graphs, Elasticsearch search, Temporal activities |
 | `jobradar/` | Lite mode CLI (init, fetch, score, draft, send, track) on SQLite |
-| `plugin/` | Claude Code plugin: `apply`, `send-outreach`, `track` skills |
+| `plugin/` | Claude Code plugin: `apply`, `send-outreach`, `track` skills, guard hook (`hooks/hooks.json`) |
 | `jobradar/mcp_server.py` | MCP server: run, search and approve from Claude or any MCP client |
 | `proto/` | Protobuf contract shared by Go and Python (`buf generate`) |
 | `apps/web/` | Next.js 16 demo site for Cloudflare Workers ([README](apps/web/README.md)) |
 | `deploy/` | Docker Compose stack, Dockerfiles, Cloudflare Tunnel config |
-| `evals/` | Labeled postings + persona, prefilter and LLM screening evals |
+| `evals/` | Labeled postings + persona, prefilter and LLM screening evals, prompt-injection attack corpus and security eval |
 | `docs/` | Architecture, workflows, runbook, security, decision records |
 
 ## Platform quickstart (Docker)
 
-Needs Docker with ~6 GB RAM free and at least one free LLM key (Gemini or OpenRouter).
+Needs Docker with ~6 GB RAM free, ~10 GB of disk for images and at least one free LLM key (Gemini or OpenRouter).
 
 ```bash
-cp .env.example .env                      # fill GEMINI_API_KEY_1 and/or OPENROUTER_API_KEY
-docker compose -f deploy/compose/compose.yaml up -d --build
+cp .env.example .env     # fill GEMINI_API_KEY_1 and/or OPENROUTER_API_KEY, and GATEWAY_TOKEN
+docker compose --env-file .env -f deploy/compose/compose.yaml up -d --build
 curl localhost:8080/healthz               # ok
 ```
+
+All ports are bound to `127.0.0.1`. `GATEWAY_TOKEN` has no default: generate one with
+`uv run python -c "import secrets; print(secrets.token_hex(24))"`.
 
 | Service | URL |
 |---|---|
@@ -153,10 +185,10 @@ curl localhost:8080/healthz               # ok
 | Grafana (traces, metrics, logs) | http://localhost:3000 |
 | Elasticsearch | http://localhost:9200 |
 
-Start a demo run against the API directly (token is `GATEWAY_TOKEN`, default `dev-token-change-me`):
+Start a demo run against the API directly:
 
 ```bash
-H='Authorization: Bearer dev-token-change-me'
+H="Authorization: Bearer $(grep '^GATEWAY_TOKEN=' .env | cut -d= -f2)"
 curl -s -H "$H" localhost:8080/v1/profiles -d '{
   "kind": "demo", "owner": "local:me",
   "profile": {"base": "Cairo, Egypt", "target_titles": ["AI Engineer"], "skills": ["python", "llm"]},
@@ -185,7 +217,8 @@ approved, duplicate runs return 409).
 | `approve_draft(profile_id, outbox_id, approve, workflow_id, edited_body)` | Approve or reject a draft (signals the open run) |
 
 ```bash
-claude mcp add jobradar -e GATEWAY_TOKEN=dev-token-change-me --   uv run --directory /path/to/repo --extra mcp jobradar-mcp
+claude mcp add jobradar -e GATEWAY_TOKEN=<the token in .env> -- \
+  uv run --directory /path/to/repo --extra mcp jobradar-mcp
 ```
 
 Read-only tools carry `readOnlyHint`; the server instructions tell the model to get the
@@ -194,7 +227,9 @@ user's explicit yes before approving a draft.
 ## Tests
 
 ```bash
-uv run pytest                                  # Python: parsers, prefilter, graphs, activities
+uv sync --extra platform --extra mcp           # without these the platform tests are skipped
+uv run pytest                                  # Python: parsers, prefilter, graphs, activities, security eval
+uv run python -m evals.security                # prompt-injection attack success rates (worst-case model)
 (cd orchestrator && go test -race ./...)       # Go: parsers (parity with Python), workflow tests on the Temporal test env
 (cd apps/web && npm run lint && npm run typecheck)
 ```
@@ -208,9 +243,10 @@ the whole git history.
 - [Architecture](docs/ARCHITECTURE.md): components, data model, why each piece exists
 - [Workflows](docs/WORKFLOWS.md): RadarWorkflow, approvals, purge, schedules, limits
 - [Runbook](docs/RUNBOOK.md): run, debug and recover the stack
-- [Evals](docs/EVALS.md): labeled postings, prefilter CI gate, LLM screening eval
+- [Evals](docs/EVALS.md): labeled postings, prefilter CI gate, LLM screening eval, prompt-injection security eval (EN + Arabic)
 - [Security](docs/SECURITY.md): trust boundaries, secrets, data retention
-- [Decision records](docs/adr/): Temporal, Go + Python split, client-side RRF, Workers + Tunnel
+- [Threat model](docs/THREAT_MODEL.md): the agent's lethal trifecta, attacks A1-A10, OWASP / ATLAS mapping
+- [Decision records](docs/adr/): Temporal, Go + Python split, client-side RRF, Workers + Tunnel, quarantined extraction
 - [Sources](docs/ENDPOINTS.md): verified job-board endpoints and LLM free-tier limits
 - [Changelog](CHANGELOG.md)
 
@@ -223,8 +259,9 @@ anything is sent. See [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) and
 
 ## Status
 
-Lite mode and the Claude Code plugin are ready for anyone to run locally. The platform
-(backend + web app) works end to end on Docker Compose; the hosted demo is not deployed yet.
+Lite mode and the Claude Code plugin run on your own machine. The platform (backend + web app)
+runs on Docker Compose and can be deployed on your own Cloudflare account
+([apps/web/README.md](apps/web/README.md)); this project does not host a public demo.
 
 ## Contributing
 

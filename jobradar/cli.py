@@ -5,16 +5,19 @@ from __future__ import annotations
 import json
 import logging
 import sys
+from importlib.util import find_spec
 from pathlib import Path
 
 import typer
 
-from jobradar.config import ROOT, load_profile
+from jobradar.config import ROOT, Profile, load_profile
 from jobradar.db import DB
 from jobradar.outreach import draft_applications, sendable
 from jobradar.pipeline import fetch_all, prefilter_new, score_candidates
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
+guard_app = typer.Typer(no_args_is_help=True, help="Guardrails (docs/THREAT_MODEL.md)")
+app.add_typer(guard_app, name="guard")
 
 
 @app.callback()
@@ -31,6 +34,31 @@ def _csv(s: str) -> list[str]:
     return [x.strip() for x in s.split(",") if x.strip()]
 
 
+def _choice(text: str, choices: list[str], default: str) -> str:
+    """Prompt until the answer is one of `choices` (Typer ships no public choice type)."""
+    default = default if default in choices else choices[0]
+    while True:
+        value = typer.prompt(f"{text} ({'/'.join(choices)})", default=default).strip().lower()
+        if value in choices:
+            return value
+        typer.echo(f"     choose one of: {', '.join(choices)}")
+
+
+def _need_platform(module: str) -> None:
+    if find_spec(module) is None:
+        typer.echo("this command needs platform mode: `uv sync --extra platform`", err=True)
+        raise typer.Exit(1)
+
+
+def _profile() -> Profile:
+    """The user's own profile. Commands that act for a person never use the example one."""
+    path = ROOT / "profile.yaml"
+    if not path.exists():
+        typer.echo("no profile.yaml yet: run `jobradar init` first", err=True)
+        raise typer.Exit(1)
+    return load_profile(path)
+
+
 @app.command()
 def init(
     cv: Path = typer.Option(None, help="Your CV as a text PDF (not a scan)"),
@@ -39,7 +67,6 @@ def init(
     """First-run setup: LLM key, CV, and a profile.yaml built from a few questions."""
     import shutil
 
-    import click
     from pydantic import ValidationError
 
     from jobradar import onboard
@@ -56,9 +83,7 @@ def init(
     if providers_from_env():
         typer.echo("     found keys in .env")
     else:
-        provider = typer.prompt(
-            "     provider", default="gemini", type=click.Choice(list(onboard.KEY_URLS))
-        )
+        provider = _choice("     provider", list(onboard.KEY_URLS), "gemini")
         typer.echo(f"     get a free key: {onboard.KEY_URLS[provider]}")
         key = typer.prompt("     API key", hide_input=True)
         onboard.set_env({f"{provider.upper()}_API_KEY": key.strip(), "LLM_PROVIDERS": provider})
@@ -100,10 +125,10 @@ def init(
                         default=", ".join(hint.get("target_titles", [])) or None,
                     )
                 ),
-                seniority=typer.prompt(
+                seniority=_choice(
                     "     seniority",
-                    default=hint.get("seniority") or "mid",
-                    type=click.Choice(["junior", "mid", "senior", "lead"]),
+                    ["junior", "mid", "senior", "lead"],
+                    hint.get("seniority") or "mid",
                 ),
                 remote_regions=_csv(
                     typer.prompt(
@@ -192,26 +217,26 @@ def check(company: str) -> None:
 @app.command()
 def fetch() -> None:
     """Pull jobs from every board and feed into the DB, then prefilter new ones."""
-    db = DB()
+    profile, db = _profile(), DB()
     s = fetch_all(db)
     typer.echo(f"fetched {s.fetched}, new {s.new}, failed sources {len(s.failed)}")
     for f in s.failed:
         typer.echo(f"  FAIL {f}")
-    typer.echo(f"prefilter: {prefilter_new(db, load_profile())}")
+    typer.echo(f"prefilter: {prefilter_new(db, profile)}")
 
 
 @app.command()
 def refilter() -> None:
     """Re-run the prefilter on all unscored jobs, e.g. after editing profile.yaml."""
-    db = DB()
+    profile, db = _profile(), DB()
     typer.echo(f"reset {db.reset_unscored()} jobs")
-    typer.echo(f"prefilter: {prefilter_new(db, load_profile())}")
+    typer.echo(f"prefilter: {prefilter_new(db, profile)}")
 
 
 @app.command()
 def score(limit: int = typer.Option(None, help="Max LLM calls (default from profile)")) -> None:
     """LLM-score candidate jobs, best keyword matches first."""
-    db, profile = DB(), load_profile()
+    profile, db = _profile(), DB()
     s = score_candidates(
         db, profile, limit=limit, on_scored=lambda name, sc: typer.echo(f"  {sc:4.1f}  {name}")
     )
@@ -219,7 +244,7 @@ def score(limit: int = typer.Option(None, help="Max LLM calls (default from prof
     for e in s.errors:
         typer.echo(f"  ERR {e}")
     if s.stopped:
-        typer.echo(f"stopped early, LLM quota exhausted: {s.stopped}")
+        typer.echo(f"stopped early, no LLM provider could answer: {s.stopped}")
 
 
 @app.command()
@@ -234,25 +259,28 @@ def run(limit: int = typer.Option(None, help="Max LLM calls (default from profil
 @app.command()
 def draft(limit: int = typer.Option(None, help="Max drafts (default from profile)")) -> None:
     """Draft an application (email, WhatsApp or form cover letter) per shortlisted job."""
-    s = draft_applications(DB(), load_profile(), limit=limit)
+    profile = _profile()
+    s = draft_applications(DB(), profile, limit=limit)
     typer.echo(f"drafted {s.drafted}")
     for e in s.errors:
         typer.echo(f"  ERR {e}")
     if s.stopped:
-        typer.echo(f"stopped early, LLM quota exhausted: {s.stopped}")
+        typer.echo(f"stopped early, no LLM provider could answer: {s.stopped}")
 
 
 @app.command()
 def outbox(
-    status: str = typer.Option(None, help="draft | sent | failed | skipped"),
+    status: str = typer.Option(None, help="draft | review | approved | sent | failed | skipped"),
     channel: str = typer.Option(None, help="email | whatsapp | manual"),
     full: bool = typer.Option(False, help="Print message bodies"),
 ) -> None:
     """List drafted applications. `manual` ones are yours to paste into the apply form."""
     rows = DB().outbox(status, channel)
     for r in rows:
+        # applications recorded with `jobradar log` were never scored
+        score = "   -" if r["llm_score"] is None else f"{r['llm_score']:4.1f}"
         typer.echo(
-            f"#{r['id']:<4} {r['status']:<8} {r['channel']:<8} {r['llm_score']:4.1f}  "
+            f"#{r['id']:<4} {r['status']:<8} {r['channel']:<8} {score}  "
             f"{r['company']} - {r['title']}\n      to: {r['recipient']}"
         )
         if full:
@@ -265,7 +293,8 @@ def outbox(
 @app.command("sendable")
 def sendable_cmd() -> None:
     """JSON of drafts allowed out now (dry run, daily cap, dedupe applied). Used by the sender."""
-    s = sendable(DB(), load_profile())
+    profile = _profile()
+    s = sendable(DB(), profile)
     typer.echo(json.dumps({"blocked": s.blocked, "items": s.items}, ensure_ascii=False, indent=1))
 
 
@@ -336,6 +365,21 @@ def dashboard(
 
 
 @app.command()
+def approve(outbox_id: int) -> None:
+    """Approve one held item (WhatsApp with the CV, or a recipient the guard flagged).
+    Only a person runs this: the sender and the agents never do."""
+    db = DB()
+    row = next((r for r in db.outbox() if r["id"] == outbox_id), None)
+    if row is None:
+        raise typer.Exit(f"no outbox item #{outbox_id}")
+    if not db.approve(outbox_id):
+        raise typer.Exit(
+            f"#{outbox_id} is {row['status']}; only draft or review items can be approved"
+        )
+    typer.echo(f"#{outbox_id} approved: {row['channel']} to {row['recipient']}")
+
+
+@app.command()
 def mark(
     outbox_id: int,
     status: str = typer.Argument(..., help="sent | failed | skipped | draft"),
@@ -357,7 +401,7 @@ def top(
     xlsx: Path = typer.Option(None, help="Also write the shortlist to this .xlsx file"),
 ) -> None:
     """Show the shortlist."""
-    db, profile = DB(), load_profile()
+    profile, db = _profile(), DB()
     rows = db.shortlist(profile.scoring.shortlist_min if min_score is None else min_score, n)
     for r in rows:
         res = json.loads(r["llm_json"])
@@ -370,6 +414,8 @@ def top(
             f"      - {'; '.join(res.get('red_flags', []))}"
         )
     typer.echo(f"{len(rows)} jobs. DB: {db.counts()}")
+    if q := len(db.by_status("quarantined")):
+        typer.echo(f"{q} postings quarantined (injected instructions): jobradar guard quarantined")
     if xlsx:
         _write_xlsx(db, rows, xlsx)
         typer.echo(f"wrote {xlsx}")
@@ -436,6 +482,7 @@ def _write_xlsx(db: DB, rows: list, path: Path) -> None:
 @app.command()
 def worker() -> None:
     """Run the Temporal agent worker (task queue jobradar-agent)."""
+    _need_platform("temporalio")
     from jobradar.agent.worker import main as run_worker
 
     run_worker()
@@ -449,12 +496,13 @@ def publish_profile(
     ),
 ) -> None:
     """Copy profile.yaml + CV text into Postgres as the personal platform profile."""
+    _need_platform("psycopg")
     from psycopg import connect
     from psycopg.types.json import Jsonb
 
     from jobradar.score import cv_text
 
-    prof = load_profile()
+    prof = _profile()
     with connect(dsn) as c:
         c.execute(
             """INSERT INTO profiles (id, kind, owner, profile, cv_text)
@@ -464,6 +512,50 @@ def publish_profile(
             (profile_id, prof.candidate.email, Jsonb(prof.model_dump(mode="json")), cv_text(prof)),
         )
     typer.echo(f"profile {profile_id!r} published; schedule it: jobradar schedule {profile_id}")
+
+
+@guard_app.command("hook")
+def guard_hook() -> None:
+    """PreToolUse hook for Claude in Chrome: reads the tool call JSON on stdin (see
+    plugin/hooks/hooks.json, which calls `python -m jobradar.guard.hook` directly)."""
+    from jobradar.guard.hook import main
+
+    raise typer.Exit(main())
+
+
+@guard_app.command("scan-page")
+def guard_scan_page(url: str = typer.Option("", help="Page URL, for the record")) -> None:
+    """Read a careers page's text on stdin (Claude in Chrome get_page_text) and say whether it
+    talks to an AI. Exit 0 clean, 3 suspicious or malicious: stop and hand the tab back."""
+    from jobradar.guard.detect import check_page
+
+    v = check_page(
+        sys.stdin.buffer.read().decode("utf-8", errors="replace")
+    )  # not the OS code page
+    typer.echo(json.dumps({"url": url, "verdict": v.label, "hits": v.hits}))
+    raise typer.Exit(3 if v.flagged else 0)
+
+
+@guard_app.command("quarantined")
+def guard_quarantined(limit: int = typer.Option(50, help="How many")) -> None:
+    """Postings the detector kept away from every model, with the reason."""
+    rows = DB().by_status("quarantined")[:limit]
+    for r in rows:
+        typer.echo(f"{r['company']} - {r['title']}\n      {r['filter_reason']}\n      {r['url']}")
+    typer.echo(f"{len(rows)} quarantined")
+
+
+@guard_app.command("audit")
+def guard_audit(limit: int = typer.Option(20, help="How many recent decisions")) -> None:
+    """Recent applier guard decisions that were not plain allows."""
+    path = ROOT / "data" / "guard_audit.jsonl"
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    rows = [json.loads(x) for x in lines if x.strip()]
+    rows = [r for r in rows if r["decision"] != "allow"][-limit:]
+    for r in rows:
+        tool = r["tool"].rsplit("__", 1)[-1]
+        typer.echo(f"{r['ts']}  {r['decision']:<5} {tool:<16} {'; '.join(r['reasons'])}")
+    typer.echo(f"{len(rows)} blocked or asked")
 
 
 if __name__ == "__main__":

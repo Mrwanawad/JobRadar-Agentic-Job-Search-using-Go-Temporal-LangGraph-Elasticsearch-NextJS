@@ -68,9 +68,12 @@ export default function RunPage() {
     if (!workflowID) return;
     const loadResults = () =>
       fetch("/api/results", { cache: "no-store" })
-        .then((r) => r.json() as Promise<{ results?: Result[] }>)
-        .then((d) => setResults(d.results ?? []))
-        .catch(() => setError("Could not load results."));
+        .then(async (r) => {
+          const d = (await r.json()) as { results?: Result[]; error?: string };
+          if (!r.ok) throw new Error(d.error);
+          setResults(d.results ?? []);
+        })
+        .catch((e: Error) => setError(e.message || "Could not load results."));
 
     const es = new EventSource(`/api/runs/${encodeURIComponent(workflowID)}/events`);
     es.onmessage = (e) => {
@@ -104,6 +107,10 @@ export default function RunPage() {
   }
 
   const current = STAGES.findIndex(([s]) => s === progress.stage);
+  // RadarWorkflow errors: sources or single jobs that failed, or the LLM quota running out.
+  const errors = progress.errors ?? [];
+  const failures = errors.filter((e) => !/quota/i.test(e)).length;
+  const quotaOut = failures < errors.length;
   const counters: [string, number | undefined][] = [
     ["sources", progress.sourcesDone],
     ["jobs fetched", progress.fetched],
@@ -146,9 +153,14 @@ export default function RunPage() {
             </div>
           ))}
         </dl>
-        {!!progress.errors?.length && (
+        {quotaOut && (
+          <p className="text-sm text-warn">
+            This server&apos;s free AI quota ran out, so scoring or drafting stopped early. The results are partial.
+          </p>
+        )}
+        {failures > 0 && (
           <p className="text-xs text-warn">
-            {progress.errors.length} source(s) failed; the run continued without them.
+            {failures} step(s) failed (a job board or a single job); the run continued without them.
           </p>
         )}
       </section>

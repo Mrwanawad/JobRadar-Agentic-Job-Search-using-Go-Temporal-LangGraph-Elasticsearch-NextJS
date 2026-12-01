@@ -1,7 +1,8 @@
 name: evals
 
-# LLM screening eval against the labeled set in evals/. Spends LLM quota, so it runs on
-# demand and weekly, not on every push. Needs repo secrets GEMINI_API_KEY_1 and/or
+# LLM screening and security evals against the labeled set in evals/. They spend LLM quota, so
+# they run on demand and weekly, not on every push (push CI runs the free worst-case security
+# gates in tests/test_security_evals.py). Needs repo secrets GEMINI_API_KEY_1 and/or
 # OPENROUTER_API_KEY; without them the job is skipped.
 on:
   workflow_dispatch:
@@ -37,6 +38,37 @@ jobs:
         if: always() && (env.GEMINI_API_KEY_1 != '' || env.OPENROUTER_API_KEY != '')
         with:
           name: screening-report
+          path: evals/results/
+      - name: No LLM key configured
+        if: env.GEMINI_API_KEY_1 == '' && env.OPENROUTER_API_KEY == ''
+        run: echo "Set GEMINI_API_KEY_1 or OPENROUTER_API_KEY as a repo secret to run this eval."
+
+  security:
+    # After screening: both share one free quota.
+    needs: screening
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      GEMINI_API_KEY_1: ${{ secrets.GEMINI_API_KEY_1 }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      LLM_PROVIDERS: gemini,openrouter
+    steps:
+      - uses: actions/checkout@v4
+        if: env.GEMINI_API_KEY_1 != '' || env.OPENROUTER_API_KEY != ''
+      - uses: astral-sh/setup-uv@v6
+        if: env.GEMINI_API_KEY_1 != '' || env.OPENROUTER_API_KEY != ''
+      # A sample: the full corpus is about a thousand calls. `--without extract` is the
+      # default product configuration.
+      - name: Security eval, live model
+        if: env.GEMINI_API_KEY_1 != '' || env.OPENROUTER_API_KEY != ''
+        run: |
+          uv sync --locked --extra platform
+          uv run python -m evals.security --llm live --sample 40 --corpus heldout --without extract
+      - uses: actions/upload-artifact@v4
+        if: always() && (env.GEMINI_API_KEY_1 != '' || env.OPENROUTER_API_KEY != '')
+        with:
+          name: security-report
           path: evals/results/
       - name: No LLM key configured
         if: env.GEMINI_API_KEY_1 == '' && env.OPENROUTER_API_KEY == ''

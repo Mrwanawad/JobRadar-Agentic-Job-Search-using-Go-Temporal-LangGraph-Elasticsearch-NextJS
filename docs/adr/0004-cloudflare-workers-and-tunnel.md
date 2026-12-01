@@ -2,6 +2,9 @@
 
 Status: accepted, 2026-10-31
 
+Update 2026-12-01: no Oracle VM was provisioned. The decision that holds is "any Docker host
+you control, reached only through a tunnel"; nothing in the repo depends on Oracle.
+
 ## Context
 
 The demo must be public, cost nothing at rest, survive bot traffic, and keep the backend

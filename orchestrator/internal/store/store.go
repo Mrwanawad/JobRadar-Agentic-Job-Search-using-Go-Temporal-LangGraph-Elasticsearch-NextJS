@@ -210,12 +210,46 @@ func (s *Store) GetProfile(ctx context.Context, id string) (Profile, error) {
 	return p, err
 }
 
-// ClaimDemo takes the visitor's single demo run. False means it was already used.
-func (s *Store) ClaimDemo(ctx context.Context, owner string) (bool, error) {
+// DemoClaim is the answer to a request for a visitor's demo run.
+type DemoClaim int
+
+const (
+	DemoClaimed DemoClaim = iota
+	DemoUsed              // this owner already had their one run
+	DemoFull              // the rolling 24-hour cap across all owners is reached
+)
+
+// ClaimDemo records the owner's single demo run. dailyCap bounds new demos across all owners
+// in a rolling 24 hours, so a busy day cannot drain the LLM quota (0 = no cap). The advisory
+// lock makes count-then-insert atomic, also across gateway replicas.
+func (s *Store) ClaimDemo(ctx context.Context, owner string, dailyCap int) (DemoClaim, error) {
 	sum := sha256.Sum256([]byte(owner))
-	tag, err := s.Pool.Exec(ctx, `INSERT INTO demo_quota (owner_hash) VALUES ($1) ON CONFLICT DO NOTHING`,
-		hex.EncodeToString(sum[:]))
-	return tag.RowsAffected() == 1, err
+	hash := hex.EncodeToString(sum[:])
+	claim := DemoClaimed
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('demo_quota'))`); err != nil {
+			return err
+		}
+		var used bool
+		var recent int
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (SELECT 1 FROM demo_quota WHERE owner_hash = $1),
+			       (SELECT count(*) FROM demo_quota WHERE used_at > now() - interval '24 hours')`,
+			hash).Scan(&used, &recent); err != nil {
+			return err
+		}
+		switch {
+		case used:
+			claim = DemoUsed
+		case dailyCap > 0 && recent >= dailyCap:
+			claim = DemoFull
+		default:
+			_, err := tx.Exec(ctx, `INSERT INTO demo_quota (owner_hash) VALUES ($1)`, hash)
+			return err
+		}
+		return nil
+	})
+	return claim, err
 }
 
 // PurgeExpired deletes demo profiles past expires_at; matches, outbox and runs cascade.

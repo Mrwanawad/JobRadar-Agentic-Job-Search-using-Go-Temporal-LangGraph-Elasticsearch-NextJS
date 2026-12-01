@@ -1,6 +1,6 @@
 [project]
 name = "jobradar"
-version = "0.2.0"
+version = "0.3.0"
 description = "Your own job applier agent: finds, ranks and drafts applications, then applies through careers pages with your approval."
 readme = "README.md"
 license = "MIT"

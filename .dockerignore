@@ -1,0 +1,11 @@
+# Both images build from the repo root. Allow only what they COPY, so .env, profile.yaml,
+# the CV, data/ and local environments never enter a build context.
+**
+!pyproject.toml
+!uv.lock
+!README.md
+!profile.example.yaml
+!companies.yaml
+!jobradar/
+!orchestrator/
+**/__pycache__

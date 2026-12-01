@@ -1,12 +1,16 @@
 # Copy to .dev.vars for `next dev` / `wrangler dev`. Never commit .dev.vars.
-SESSION_SECRET=change-me-to-32-plus-random-characters
-GATEWAY_URL=http://localhost:8080
-GATEWAY_TOKEN=dev-token-change-me
+# 32+ random characters: uv run python -c "import secrets; print(secrets.token_hex(32))"
+SESSION_SECRET=
+GATEWAY_URL=http://127.0.0.1:8080
+# The same GATEWAY_TOKEN as in the repo's .env
+GATEWAY_TOKEN=
 GITHUB_CLIENT_ID=
 GITHUB_CLIENT_SECRET=
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
-# Cloudflare test secret: always passes.
+# Cloudflare Turnstile test keys: the check always passes. Production uses your own widget
+# (site key in wrangler.jsonc, secret with `wrangler secret put`).
+TURNSTILE_SITE_KEY=1x00000000000000000000AA
 TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
 # Local only: enables /api/auth/dev (fresh test account per click, localhost only)
 DEV_LOGIN=1

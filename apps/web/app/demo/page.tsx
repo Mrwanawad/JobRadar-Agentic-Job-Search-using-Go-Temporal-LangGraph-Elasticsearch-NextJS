@@ -40,6 +40,7 @@ export default function DemoPage() {
         <p className="text-muted">
           Sign in so each account gets one demo run. Only your account id is kept, to enforce that limit.
         </p>
+        <Privacy />
         <SignInButtons devLogin={me.dev_login} google={me.google} />
       </div>
     );
@@ -99,6 +100,7 @@ export default function DemoPage() {
         <p className="mt-1 text-sm text-muted">
           Signed in as {me.user.name}. One run per account; results are deleted after 24 hours.
         </p>
+        <Privacy />
         {me.pending && (
           <p className="mt-2 text-sm text-warn">
             Your profile is saved but the run did not start last time. Submit again to retry; the
@@ -175,6 +177,16 @@ export default function DemoPage() {
         </button>
       </div>
     </form>
+  );
+}
+
+function Privacy() {
+  return (
+    <p className="mt-1 text-sm text-muted">
+      Your CV text is sent to the AI model providers this server uses, to score jobs and write drafts. Free
+      model tiers may keep prompts or train on them, so leave out anything you would not share. This server
+      deletes your profile, CV text and results after 24 hours.
+    </p>
   );
 }
 
