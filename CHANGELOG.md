@@ -85,6 +85,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `jobradar outbox` crashed after `jobradar log`; a wrong LLM key was reported as an
   exhausted quota; the Cursor board (404) was removed.
 - The gateway's run event stream echoed internal error text.
+- The web app reported an exhausted LLM quota as a failed job source.
 - Live progress dropped back to empty whenever the gateway missed one workflow query.
 - `docker compose up` failed on slow first boots: the database health check gave up before
   initialisation finished.

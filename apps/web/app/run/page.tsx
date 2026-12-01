@@ -107,6 +107,10 @@ export default function RunPage() {
   }
 
   const current = STAGES.findIndex(([s]) => s === progress.stage);
+  // RadarWorkflow errors: sources or single jobs that failed, or the LLM quota running out.
+  const errors = progress.errors ?? [];
+  const failures = errors.filter((e) => !/quota/i.test(e)).length;
+  const quotaOut = failures < errors.length;
   const counters: [string, number | undefined][] = [
     ["sources", progress.sourcesDone],
     ["jobs fetched", progress.fetched],
@@ -149,9 +153,14 @@ export default function RunPage() {
             </div>
           ))}
         </dl>
-        {!!progress.errors?.length && (
+        {quotaOut && (
+          <p className="text-sm text-warn">
+            This server&apos;s free AI quota ran out, so scoring or drafting stopped early. The results are partial.
+          </p>
+        )}
+        {failures > 0 && (
           <p className="text-xs text-warn">
-            {progress.errors.length} source(s) failed; the run continued without them.
+            {failures} step(s) failed (a job board or a single job); the run continued without them.
           </p>
         )}
       </section>
